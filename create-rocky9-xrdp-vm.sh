@@ -2,7 +2,30 @@
 
 set -Eeuo pipefail
 
-# Example: ./create-rocky9-xrdp-vm.sh --pc-host 10.55.8.7 --pc-port 9440 --pc-username admin --prism-api-version 4.3 --vm-name rocky-ws --pc-ca-cert "" --inventory-tsv-file PC-inv.tsv --cluster-name "Cluster A" --image-name "Rocky Linux 9" --storage-container-name default --subnet-name primary --userid1 rocky --userid2 rockyadmin --userid1-pw CHANGE_ME_USERID1_PASSWORD --userid2-pw CHANGE_ME_USERID2_PASSWORD --userid1-sshkey-file id_ed25519.pub --userid2-sshkey-file id_ed25519.pub --ssh-private-key-file mykey.key --vm-disk-size-gb 100 --vm-memory-size-gb 24 --vm-vcpus 2
+# Example:
+# ./create-rocky9-xrdp-vm.sh \
+#   --insecure # ** DO NOT USE IN PRODUCTION ** (skip TLS verification; not recommended but useful for in lab testing)
+#   --pc-host 10.10.10.14 \
+#   --pc-port 9440 \
+#   --pc-username admin \
+#   --prism-api-version 4.3 \
+#   --vm-name rocky-ws \
+#   --pc-ca-cert "" \
+#   --inventory-tsv-file PC-inv.tsv \
+#   --cluster-name "Cluster A" \
+#   --image-name "Rocky Linux 9" \
+#   --storage-container-name default \
+#   --subnet-name primary \
+#   --userid1 rocky \
+#   --userid2 rockyadmin \
+#   --userid1-pw CHANGE_ME_USERID1_PASSWORD \
+#   --userid2-pw CHANGE_ME_USERID2_PASSWORD \
+#   --userid1-sshkey-file mykey.pub \
+#   --userid2-sshkey-file mykey.pub \
+#   --ssh-private-key-file mykey.key \
+#   --vm-disk-size-gb 100 \
+#   --vm-memory-size-gb 24 \
+#   --vm-vcpus 2
 # Replace the CHANGE_ME password examples. Command-line passwords may be visible in shell history and process listings.
 # Add --insecure only when intentionally skipping Prism Central TLS certificate verification.
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -597,6 +620,22 @@ ssh -i "$SSH_PRIVATE_KEY_FILE" \
     "${USERID2}@${VM_IP}" \
     "sudo -n timeout ${VM_BOOT_TIMEOUT_SECONDS} cloud-init status --wait" ||
     die "cloud-init did not complete successfully; refusing to start XRDP setup"
+
+log "Installing workstation and Ansible packages"
+ssh -i "$SSH_PRIVATE_KEY_FILE" \
+    -o BatchMode=yes \
+    -o IdentitiesOnly=yes \
+    -o StrictHostKeyChecking=accept-new \
+    -o ConnectTimeout="$SSH_CONNECT_TIMEOUT_SECONDS" \
+    "${USERID2}@${VM_IP}" 'bash -s' <<'REMOTE'
+set -Eeuo pipefail
+sudo dnf install -y dnf-plugins-core
+sudo dnf config-manager --set-enabled crb
+sudo dnf install -y epel-release
+sudo dnf install -y xfce4-terminal sshpass ansible-core
+ansible --version
+ansible-galaxy collection install nutanix.ncp
+REMOTE
 
 log "Downloading and starting the Rocky XRDP setup script"
 REMOTE_COMMAND="sudo -n systemd-run --unit=rocky-xrdp-bootstrap --collect --no-block /bin/bash -c 'curl -fL ${SETUP_SCRIPT_URL} -o /var/tmp/setup-rocky9-xrdp.sh && chmod 0755 /var/tmp/setup-rocky9-xrdp.sh && /bin/bash /var/tmp/setup-rocky9-xrdp.sh'"

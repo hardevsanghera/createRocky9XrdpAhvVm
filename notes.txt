@@ -1,0 +1,38 @@
+Notes:
+# Install DNF plugins and enable the repositories needed for EPEL packages
+sudo dnf install -y dnf-plugins-core
+sudo dnf config-manager --set-enabled crb
+sudo dnf install -y epel-release
+
+# Install the workstation and Ansible packages
+sudo dnf install -y xfce4-terminal sshpass ansible-core
+
+# Verify Ansible and install the Nutanix collection
+ansible --version
+ansible-galaxy collection install nutanix.ncp
+
+[rockyadmin@rocky-ws ~]$ python --version
+Python 3.9.25
+[rockyadmin@rocky-ws ~]$ cat /etc/os-release 
+NAME="Rocky Linux"
+VERSION="9.9 (Blue Onyx)"
+RELEASE_TYPE="stable"
+ID="rocky"
+ID_LIKE="rhel centos fedora"
+VERSION_ID="9.9"
+PLATFORM_ID="platform:el9"
+PRETTY_NAME="Rocky Linux 9.9 (Blue Onyx)"
+ANSI_COLOR="0;32"
+LOGO="fedora-logo-icon"
+CPE_NAME="cpe:/o:rocky:rocky:9::baseos"
+HOME_URL="https://rockylinux.org/"
+VENDOR_NAME="RESF"
+VENDOR_URL="https://resf.org/"
+BUG_REPORT_URL="https://bugs.rockylinux.org/"
+SUPPORT_END="2032-05-31"
+ROCKY_SUPPORT_PRODUCT="Rocky-Linux-9"
+ROCKY_SUPPORT_PRODUCT_VERSION="9.9"
+REDHAT_SUPPORT_PRODUCT="Rocky Linux"
+REDHAT_SUPPORT_PRODUCT_VERSION="9.9"
+[rockyadmin@rocky-ws ~]$ 
+
