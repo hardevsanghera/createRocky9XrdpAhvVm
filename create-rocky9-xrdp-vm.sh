@@ -634,7 +634,7 @@ sudo dnf config-manager --set-enabled crb
 sudo dnf install -y epel-release
 sudo dnf install -y xfce4-terminal sshpass awscli2 ansible-core
 ansible --version
-ansible-galaxy collection install nutanix.ncp
+ansible-galaxy collection install nutanix.ncp amazon.aws
 REMOTE
 
 log "Downloading and starting the Rocky XRDP setup script"
