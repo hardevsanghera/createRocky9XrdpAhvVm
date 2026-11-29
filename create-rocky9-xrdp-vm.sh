@@ -632,7 +632,7 @@ set -Eeuo pipefail
 sudo dnf install -y dnf-plugins-core
 sudo dnf config-manager --set-enabled crb
 sudo dnf install -y epel-release
-sudo dnf install -y xfce4-terminal sshpass awscli2 ansible-core
+sudo dnf install -y xfce4-terminal sshpass awscli2 ansible-core python3-boto3 python3-botocore
 ansible --version
 ansible-galaxy collection install nutanix.ncp amazon.aws
 REMOTE
