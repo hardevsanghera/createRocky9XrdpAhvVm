@@ -3,8 +3,7 @@
 set -Eeuo pipefail
 
 # Example:
-# ./create-rocky9-xrdp-vm.sh \
-#   --insecure # ** DO NOT USE IN PRODUCTION ** (skip TLS verification; not recommended but useful for in lab testing)
+# ./create-rocky9-xrdp-vm.sh  --insecure \ # ** DO NOT USE IN PRODUCTION ** (skip TLS verification; not recommended but useful for in lab testing)
 #   --pc-host 10.10.10.14 \
 #   --pc-port 9440 \
 #   --pc-username admin \
