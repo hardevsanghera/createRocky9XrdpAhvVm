@@ -28,6 +28,14 @@ set -Eeuo pipefail
 # Replace the CHANGE_ME password examples. Command-line passwords may be visible in shell history and process listings.
 # Add --insecure only when intentionally skipping Prism Central TLS certificate verification.
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+LOCAL_LOG_FILE="${PWD}/rocky-xrdp-setup.log"
+if ! : > "$LOCAL_LOG_FILE"; then
+    printf 'ERROR: Cannot write local log file: %s\n' "$LOCAL_LOG_FILE" >&2
+    exit 1
+fi
+exec > >(tee -a "$LOCAL_LOG_FILE") 2>&1
+printf '\n[%s] Starting VM deployment; logging output to %s\n' \
+    "$(date '+%Y-%m-%d %H:%M:%S%z')" "$LOCAL_LOG_FILE"
 
 # Defaults may be overridden with command-line options.
 PC_HOST=""
@@ -50,14 +58,15 @@ USERID2="rockyadmin"
 USERID1PW=""
 USERID2PW=""
 
-# Public key files are read when this script runs. The automation SSH key
-# must correspond to USERID2SSHKEY_FILE; USERID2 has passwordless sudo.
+# Missing public-key files are generated from the automation SSH key.
+# USERID2SSHKEY_FILE must match SSH_PRIVATE_KEY_FILE. USERID2 has passwordless sudo.
 USERID1SSHKEY_FILE=""
 USERID2SSHKEY_FILE=""
 SSH_PRIVATE_KEY_FILE="${SCRIPT_DIR}/mykey.key"
 
 CLOUD_CONFIG_TEMPLATE="${SCRIPT_DIR}/cloud-config-tpl.yaml"
 SETUP_SCRIPT_URL="https://raw.githubusercontent.com/hardevsanghera/xrdpOnRocky9/main/setup-rocky9-xrdp.sh"
+REMOTE_LOG_FILE="/var/log/rocky-xrdp-setup.log"
 VM_DISK_SIZE_GB=""
 VM_MEMORY_SIZE_GB=""
 VM_DISK_SIZE_BYTES=""
@@ -106,6 +115,8 @@ Options:
   -h, --help
 
 Relative inventory and SSH public-key paths are resolved from the script directory.
+Missing SSH key files are generated non-interactively; generated private keys
+have no passphrase.
 The Prism Central password is requested interactively. Account passwords passed on
 the command line may be visible in shell history and process listings.
 EOF
@@ -251,6 +262,58 @@ cluster_list_contains() {
     return 1
 }
 
+derive_public_key() {
+    local key_line key_type key_data
+
+    key_line="$(ssh-keygen -y -P "" -f "$SSH_PRIVATE_KEY_FILE")" ||
+        die "Cannot derive a public key from ${SSH_PRIVATE_KEY_FILE}; non-interactive use requires a readable, unencrypted private key"
+    read -r key_type key_data _ <<< "$key_line"
+    [[ -n "$key_type" && -n "$key_data" ]] ||
+        die "Could not derive a valid public key from ${SSH_PRIVATE_KEY_FILE}"
+    printf '%s %s' "$key_type" "$key_data"
+}
+
+ensure_ssh_key_files() {
+    local private_public_file="${SSH_PRIVATE_KEY_FILE}.pub"
+    local generated_public_key existing_public_key
+
+    [[ "$USERID1SSHKEY_FILE" != "$SSH_PRIVATE_KEY_FILE" &&
+        "$USERID2SSHKEY_FILE" != "$SSH_PRIVATE_KEY_FILE" ]] ||
+        die "SSH public-key files must not use the private-key file path"
+
+    if [[ ! -e "$SSH_PRIVATE_KEY_FILE" && ! -L "$SSH_PRIVATE_KEY_FILE" ]]; then
+        [[ ! -e "$USERID2SSHKEY_FILE" && ! -L "$USERID2SSHKEY_FILE" ]] ||
+            die "Cannot create ${SSH_PRIVATE_KEY_FILE}: the existing ${USERID2SSHKEY_FILE} public key has no matching private key at the requested path"
+        [[ ! -e "$private_public_file" && ! -L "$private_public_file" ]] ||
+            die "Cannot create ${SSH_PRIVATE_KEY_FILE}: ${private_public_file} already exists"
+
+        log "Generating an unencrypted Ed25519 SSH key at ${SSH_PRIVATE_KEY_FILE}"
+        ssh-keygen -q -t ed25519 -N "" -C "${USERID2}@${VM_NAME}" \
+            -f "$SSH_PRIVATE_KEY_FILE" ||
+            die "Could not generate SSH private key: ${SSH_PRIVATE_KEY_FILE}"
+    fi
+
+    [[ -r "$SSH_PRIVATE_KEY_FILE" ]] ||
+        die "Cannot read SSH private-key file: $SSH_PRIVATE_KEY_FILE"
+    generated_public_key="$(derive_public_key)"
+
+    if [[ -e "$USERID2SSHKEY_FILE" || -L "$USERID2SSHKEY_FILE" ]]; then
+        existing_public_key="$(read_public_key "$USERID2SSHKEY_FILE")"
+        [[ "$existing_public_key" == "$generated_public_key" ]] ||
+            die "SSH private key ${SSH_PRIVATE_KEY_FILE} does not match ${USERID2SSHKEY_FILE}"
+    else
+        log "Creating missing SSH public key at ${USERID2SSHKEY_FILE}"
+        printf '%s\n' "$generated_public_key" > "$USERID2SSHKEY_FILE" ||
+            die "Could not create SSH public-key file: ${USERID2SSHKEY_FILE}"
+    fi
+
+    if [[ ! -e "$USERID1SSHKEY_FILE" && ! -L "$USERID1SSHKEY_FILE" ]]; then
+        log "Creating missing SSH public key at ${USERID1SSHKEY_FILE}"
+        printf '%s\n' "$generated_public_key" > "$USERID1SSHKEY_FILE" ||
+            die "Could not create SSH public-key file: ${USERID1SSHKEY_FILE}"
+    fi
+}
+
 lookup_inventory_ext_id() {
     local object="$1"
     local name="$2"
@@ -316,7 +379,6 @@ IFS= read -r INVENTORY_HEADER < "$INVENTORY_TSV_FILE" ||
 VM_VCPUS=$((10#$VM_VCPUS))
 [[ "$PRISM_API_VERSION" =~ ^[0-9]+\.[0-9]+$ ]] ||
     die "--prism-api-version must look like 4.3"
-[[ -r "$SSH_PRIVATE_KEY_FILE" ]] || die "Cannot read SSH private-key file: $SSH_PRIVATE_KEY_FILE"
 [[ -r "$CLOUD_CONFIG_TEMPLATE" ]] || die "Cannot read cloud-init template: $CLOUD_CONFIG_TEMPLATE"
 [[ "$PC_TLS_INSECURE" == true || "$PC_TLS_INSECURE" == false ]] ||
     die "PC_TLS_INSECURE must be true or false"
@@ -336,6 +398,7 @@ require_command curl
 require_command jq
 require_command base64
 require_command ssh
+require_command ssh-keygen
 require_command uuidgen
 
 CLUSTER_EXT_ID="$(lookup_inventory_ext_id "Cluster" "$CLUSTER_NAME")"
@@ -349,6 +412,7 @@ printf 'Image: %s (%s)\n' "$IMAGE_NAME" "$IMAGE_EXT_ID"
 printf 'Storage container: %s (%s)\n' "$STORAGE_CONTAINER_NAME" "$STORAGE_CONTAINER_EXT_ID"
 printf 'Subnet: %s (%s)\n' "$SUBNET_NAME" "$SUBNET_EXT_ID"
 
+ensure_ssh_key_files
 USERID1SSHKEY="$(read_public_key "$USERID1SSHKEY_FILE")"
 USERID2SSHKEY="$(read_public_key "$USERID2SSHKEY_FILE")"
 
@@ -644,7 +708,7 @@ ansible-galaxy collection list community.general
 REMOTE
 
 log "Downloading and starting the Rocky XRDP setup script"
-REMOTE_COMMAND="sudo -n systemd-run --unit=rocky-xrdp-bootstrap --collect --no-block /bin/bash -c 'curl -fL ${SETUP_SCRIPT_URL} -o /var/tmp/setup-rocky9-xrdp.sh && chmod 0755 /var/tmp/setup-rocky9-xrdp.sh && /bin/bash /var/tmp/setup-rocky9-xrdp.sh'"
+REMOTE_COMMAND="sudo -n systemd-run --unit=rocky-xrdp-bootstrap --collect --no-block /bin/bash -c 'set -e; LOG_FILE=${REMOTE_LOG_FILE}; : > \"\$LOG_FILE\"; printf \"\\n[%s] Downloading Rocky XRDP setup script\\n\" \"\$(date)\" >> \"\$LOG_FILE\" 2>&1; curl -fL ${SETUP_SCRIPT_URL} -o /var/tmp/setup-rocky9-xrdp.sh >> \"\$LOG_FILE\" 2>&1; chmod 0755 /var/tmp/setup-rocky9-xrdp.sh >> \"\$LOG_FILE\" 2>&1; /bin/bash /var/tmp/setup-rocky9-xrdp.sh'"
 ssh -i "$SSH_PRIVATE_KEY_FILE" \
     -o BatchMode=yes \
     -o IdentitiesOnly=yes \
